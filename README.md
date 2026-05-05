@@ -1,12 +1,55 @@
-# Tutorials for Stanford cs228 and cs231n
+# CS228 Material
 
-Preparatory material for the probabilistic graphical models and the deep learning classes at Stanford.
+## 三维模型顶点索引区间数字水印
 
-## Material
+本仓库包含一个纯 Python、无第三方依赖的三维网格数字水印实现。算法适用于
+OBJ 和 ASCII PLY 文件，核心思想是在稳定轴向上把顶点投影划分为 `n * 2` 个
+相邻区间，并用每对相邻区间内顶点索引编号的大小关系表示水印位：
 
-This repo currently holds:
+- `0`：左区间顶点索引均值小于右区间；
+- `1`：左区间顶点索引均值大于右区间。
 
-* A [tutorial](https://github.com/kuleshov/cs228-material/blob/master/tutorials/python/cs228-python-tutorial.ipynb) on basic Python/Numpy that is necesseary to get started with the above machine learning classes.
+嵌入阶段不移动顶点坐标，而是在每个区间对内部重新分配顶点编号，并同步改写
+所有面片索引，因此几何形状完全不变。提取阶段重新计算稳定轴、重新分区，然
+后比较相邻区间的顶点编号均值。`repeats` 参数提供重复编码和多数投票，用于
+抵抗轻微噪声、平滑、简化等导致的分区扰动。
 
-You may follow the iPython notebook on github, or clone and execute it locally.
-The notebook is based on an [earlier version](http://cs231n.github.io/python-numpy-tutorial/) prepared by Justin Johnson.
+### 方案细化
+
+1. **稳定轴选择**：对顶点坐标做中心化，使用协方差矩阵的主特征向量作为轴向。
+   主轴方向符号由轴向投影的三阶中心矩固定；高度对称模型则固定最大绝对分量
+   为正，从而避免 PCA 符号翻转。
+2. **区间同步**：将所有顶点投影到稳定轴上，并按投影排序划分为
+   `2 * len(bits) * repeats` 个等顶点数秩区间。每两个相邻区间组成一个水印承载单元；
+   使用秩区间比固定宽度区间更不依赖模型尺度和投影端点。
+3. **最优编号重排**：对每个区间对取顶点编号并排序。如果目标位为 `0`，把该
+   对内较小的编号分配给左区间、较大的编号分配给右区间；目标位为 `1` 则反
+   过来。这样不仅满足均值关系，还满足更强的“全体编号大小分离”关系。
+4. **几何无损嵌入**：只改变顶点表顺序和面片引用，不改变任意顶点坐标。
+5. **鲁棒提取**：每个原始比特可嵌入多个区间对，提取时多数投票；测试程序内
+   置相似几何变换、加噪、Laplacian 平滑和简单顶点简化攻击。
+
+> 注意：该类水印依赖顶点编号通道。它天然抵抗保持顶点顺序的几何攻击；若攻
+> 击程序完全重新网格化并随机重排顶点，任何仅依赖顶点编号的方案都需要额外
+> 的同步码、纠错码或外部注册机制。
+
+### 单个模型嵌入/提取
+
+```bash
+python -m watermark3d.cli embed input.obj output.obj --bits 1011001110001011 --repeats 5 --metadata output.json
+python -m watermark3d.cli extract output.obj --bit-count 16 --repeats 5 --expected 1011001110001011
+```
+
+### 整个目录测试
+
+```bash
+python scripts/test_directory.py \
+  --input-dir ./meshes \
+  --output-dir ./watermark_out \
+  --bits 1011001110001011 \
+  --repeats 5 \
+  --make-sample-if-empty
+```
+
+测试程序会遍历目录内所有 `.obj` 和 `.ply` 文件，输出水印模型、攻击后模型以
+及 `watermark_report.json`，其中包含每个模型/攻击的提取比特串和误码率。
